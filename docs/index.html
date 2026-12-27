@@ -1,0 +1,72 @@
+<!doctype html><html lang="zh-CN"><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>订阅额度 · 8i</title><link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box}body{background:#f5f6f4;color:#182422;margin:0;font:14px system-ui;font-variant-numeric:tabular-nums}main,nav{width:min(1140px,92%);margin:auto}header,section{border:1px solid #e0e5e1;background:white}nav,.row,article,.pair{display:flex;align-items:center;justify-content:space-between;gap:12px}nav{height:68px}b{font-size:16px}i{display:inline-grid;place-items:center;background:#143d36;color:#d2fa82;border-radius:9px;width:34px;height:34px;font:bold 19px system-ui;margin-right:10px}a{color:inherit;text-decoration:none}button,select{font:inherit;color:inherit;background:white;padding:7px 12px;border:1px solid #dce2de;border-radius:8px;cursor:pointer}button:hover,select:hover{background:#eef3ec}h1{font-size:32px;margin:30px 0 6px}p,small,th{color:#64746e;font-size:13px;font-weight:400}p{margin:0 0 22px}section{border-radius:16px;padding:22px;margin-bottom:18px}article{background:#143d36;color:white;border-radius:16px;padding:24px 3%;margin-bottom:18px}article div{flex:1;padding-left:3%;border-left:1px solid #ffffff29}article div:first-child{padding:0;border:none}article small{color:#c4d8ce}strong{display:block;font-size:30px;margin-top:6px}article div:nth-child(2) strong{color:#d2fa82}table{border-collapse:collapse;width:100%;text-align:left;white-space:nowrap;margin-top:12px}td,th{padding:13px 12px 13px 0;border-bottom:1px solid #edf0ee}tr:last-child td{border:0}td:first-child{font-weight:600}em{font:600 12px system-ui;background:#eef1ef;color:#64746e;border-radius:6px;padding:4px 9px}.ok{background:#e3f6ec;color:#11704f}span{display:inline-block;width:10px;height:10px;border-radius:50%;margin-right:9px}progress{appearance:none;height:7px;width:105px;margin-right:10px;vertical-align:middle}progress::-webkit-progress-bar{background:#edf0ef;border-radius:6px}progress::-webkit-progress-value{background:var(--c);border-radius:6px}svg{display:block;width:100%;height:165px;margin:14px 0 0}footer{padding:0 0 32px;color:#65736e;font-size:12px}#legend{display:flex;gap:16px;flex-wrap:wrap;font-size:12px}.scroll{overflow:auto}#mode{background:#fff2d9;color:#945d16}#mode.live{background:#e3f6ec;color:#11704f}
+@media(max-width:720px){article{display:grid;grid-template-columns:1fr 1fr;padding:18px}article div{border:0;padding:0}strong{font-size:22px}section{padding:14px}.row{flex-wrap:wrap}nav b{font-size:0}h1{font-size:26px}progress{width:60px}td{font-size:13px}select{max-width:140px}}
+</style>
+<header><nav><b><i>8i</i>Subscription Allocator</b><div class="pair"><em id="mode"></em><a href="https://github.com/8iops/subscription-allocator">GitHub ↗</a></div></nav></header>
+<main><div class="row"><h1>订阅额度总览</h1><button id="refresh">↻　刷新</button></div><p id="note"></p>
+<article id="stats"></article>
+<section><div class="row"><b>额度池</b><div class="pair"><select id="filter"><option value="">全部状态</option><option value="ready">可派单</option><option value="paused">等待或暂停</option></select><button id="sort">按重置时间 ↑</button></div></div>
+<div class="scroll"><table><thead><tr><th>服务</th><th>窗口剩余</th><th>距离重置</th><th>重置时间 · 本地</th><th>建议任务 / 时</th><th>状态</th></tr></thead><tbody id="rows"></tbody></table></div></section>
+<section><div class="row"><b>剩余额度趋势</b><select id="range"><option value="24">过去 24 小时</option><option value="6">过去 6 小时</option><option value="1">过去 1 小时</option></select></div><div id="plot"></div><div id="legend"></div></section>
+<footer>趋势取各池剩余比例最低的窗口。建议速度按单任务预估消耗计算，实际派单由 Worker 执行。未取得有效额度时暂停派单。</footer></main>
+<script>
+const $=id=>document.getElementById(id),local=location.origin==='http://127.0.0.1:18763',now=()=>Date.now()/1000
+const colors=['#138269','#8364db','#dc7848','#417be0','#bd549a','#849932'], names={codex:'Codex',spark:'Codex Spark',claude:'Claude Code',gemini:'Gemini',antigravity:'Antigravity',api:'Custom API'}
+const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
+const label=p=>esc(Object.hasOwn(names,p)?names[p]:p)
+const stamp=t=>new Date(t*1000).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false})
+function left(t){let m=Math.ceil((t-now())/60);return m<=0?'待复查':(m>=1440?Math.floor(m/1440)+' 天 ':'')+Math.floor(m/60)%24+' 时 '+m%60+' 分'}
+function demo(){
+ let pools={},history={},t=now()
+ Object.keys(names).forEach((p,i)=>{
+ let v=[89,64,76,38,0,54][i],h=[138,18,72,4,2,96][i]
+ let windows={primary:{remainingPercent:v,resetsAt:t+h*3600}}
+ if(i===2)windows.secondary={remainingPercent:91,resetsAt:t+13000}
+ pools[p]={windows,status:v?'ready':'insufficient',tasksPerHour:Math.min(120,v/h*10)}
+ history[p]=Array.from({length:97},(_,j)=>[t-(96-j)*900,Math.round(v+(99-v)*(1-j/96)**(1+i/5))])
+ });return {pools,history}
+}
+let data,sorted=false
+function draw(){
+ if(!data)return
+ const all=Object.entries(data.pools),color=p=>colors[all.findIndex(([k])=>k===p)%colors.length],dot=p=>'<span style="background:'+color(p)+'"></span>',wins=r=>Object.values(r.windows||{}),reset=r=>Math.min(...wins(r).map(w=>w.resetsAt))
+ const first=all.filter(([,r])=>reset(r)>now()&&isFinite(reset(r))&&r.status!=='stale').sort((a,b)=>reset(a[1])-reset(b[1]))[0]
+ $('stats').innerHTML=[['可派单额度池',all.filter(([,r])=>r.status==='ready').length+' / '+all.length],['建议任务 / 小时',all.reduce((s,[,r])=>s+r.tasksPerHour,0).toFixed(1)],['最早重置',first?label(first[0]):'—'],['重置倒计时',first?left(reset(first[1])):'—']].map(([k,v])=>'<div><small>'+k+'</small><strong>'+v+'</strong></div>').join('')
+ const f=$('filter').value,list=all.filter(([,r])=>!f||(f==='ready')===(r.status==='ready'))
+ if(sorted)list.sort((a,b)=>reset(a[1])-reset(b[1]))
+ $('rows').innerHTML=list.map(([p,r])=>{
+ const ws=wins(r),cell=fn=>ws.map(fn).join('<br>')||'—'
+ return '<tr><td>'+dot(p)+label(p)+'</td><td>'+cell(w=>'<progress style="--c:'+color(p)+'" max="100" value="'+w.remainingPercent+'"></progress>'+w.remainingPercent+'%')+'</td><td>'+cell(w=>left(w.resetsAt))+'</td><td>'+cell(w=>stamp(w.resetsAt))+'</td><td>'+r.tasksPerHour.toFixed(1)+'</td><td><em class="'+(r.status==='ready'?'ok':'')+'">'+({ready:'可派单',waiting:'间隔等待',unknown:'暂无数据',stale:'已过期',insufficient:'额度不足'})[r.status]+'</em></td></tr>'
+ }).join('')||'<tr><td colspan="6">没有符合条件的额度池</td></tr>'
+ const width=$('plot').clientWidth,duration=+$('range').value*3600,end=now(),start=end-duration
+ let svg='<svg xmlns="http://www.w3.org/2000/svg" style="font:11px system-ui;fill:#75847e">',legend=''
+ for(let i=0;i<5;i++){
+ let y=12+i*31,x=40+i*(width-75)/4
+ svg+='<text y="'+(y+4)+'" x="0">'+(100-i*25)+'%</text><path stroke="#e8ebe9" d="M40 '+y+'H'+(width-10)+'"/><text text-anchor="middle" x="'+x+'" y="159">'+stamp(start+i*duration/4).slice(-5)+'</text>'
+ }
+ for(let [p] of list){
+ let points=(data.history[p]||[]).filter(a=>a[0]>=start&&a[0]<=end).map(([t,v])=>[40+(width-75)*(t-start)/duration,136-v*1.24])
+ if(!points.length)continue
+ let [x,y]=points.at(-1)
+ svg+='<polyline fill="none" stroke="'+color(p)+'" stroke-width="2.5" points="'+points.join(' ')+'"/><circle cx="'+x+'" cy="'+y+'" r="4" fill="'+color(p)+'"/>'
+ legend+='<div>'+dot(p)+label(p)+'</div>'
+ }
+ $('plot').innerHTML=svg+'</svg>';$('legend').innerHTML=legend||'暂无采样记录'
+}
+$('mode').textContent=local?'本机采集':'演示数据';$('mode').className=local?'live':''
+async function load(){
+ $('refresh').disabled=true
+ try{
+ if(local){let res=await fetch('/dashboard.json',{headers:{'X-Dashboard':'1'},cache:'no-store'});if(!res.ok)throw Error();data=await res.json()}
+ else data??=demo()
+ $('note').textContent=(local?'本机只读 · 每 30 秒刷新 · 最近读取 ':'公开演示 · 所有数值均为模拟数据 · ')+new Date().toLocaleTimeString('zh-CN')
+ draw()
+ }catch{data=null;for(let id of ['stats','rows','plot','legend'])$(id).replaceChildren();$('note').textContent='无法读取本机采集器，稍后重试。'}
+ finally{$('refresh').disabled=false}
+}
+$('sort').onclick=()=>{sorted=!sorted;$('sort').textContent=sorted?'恢复默认顺序':'按重置时间 ↑';draw()}
+$('refresh').onclick=load;$('filter').onchange=$('range').onchange=window.onresize=draw
+load();setInterval(load,30000)
+</script></html>
