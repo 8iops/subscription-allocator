@@ -8,12 +8,12 @@
 <main><div class="row"><h1>订阅额度总览</h1><button id="refresh">↻　刷新</button></div><p id="note"></p>
 <article id="stats"></article>
 <section><div class="row"><b>额度池</b><div class="pair"><select id="filter"><option value="">全部状态</option><option value="ready">可派单</option><option value="paused">等待或暂停</option></select><button id="sort">按重置时间 ↑</button></div></div>
-<div class="scroll"><table><thead><tr><th>服务</th><th>窗口剩余</th><th>距离重置</th><th>重置时间 · 本地</th><th>建议任务 / 时</th><th>状态</th></tr></thead><tbody id="rows"></tbody></table></div></section>
+<div class="scroll"><table><thead><tr><th>服务</th><th>窗口剩余</th><th>距离重置</th><th>重置时间 · 本地</th><th>建议任务 / 时</th><th>状态</th></tr></thead><tbody id="rows"></tbody></table></div><small id="agy"></small></section>
 <section><div class="row"><b>剩余额度趋势</b><select id="range"><option value="24">过去 24 小时</option><option value="6">过去 6 小时</option><option value="1">过去 1 小时</option></select></div><div id="plot"></div><div id="legend"></div></section>
 <footer>趋势取各池剩余比例最低的窗口。建议速度按单任务预估消耗计算，实际派单由 Worker 执行。未取得有效额度时暂停派单。</footer></main>
 <script>
 const $=id=>document.getElementById(id),local=location.origin==='http://127.0.0.1:18763',now=()=>Date.now()/1000
-const colors=['#138269','#8364db','#dc7848','#417be0','#bd549a','#849932'], names={codex:'Codex',spark:'Codex Spark',claude:'Claude Code',gemini:'Gemini',antigravity:'Antigravity',api:'Custom API'}
+const colors=['#138269','#8364db','#dc7848','#417be0','#bd549a','#849932'], names={codex:'Codex',claude:'Claude Code',gemini:'Gemini',antigravity:'Antigravity (Agy)',api:'Custom API'}
 const esc=x=>String(x).replaceAll('&','&amp;').replaceAll('<','&lt;').replaceAll('>','&gt;')
 const label=p=>esc(Object.hasOwn(names,p)?names[p]:p)
 const stamp=t=>new Date(t*1000).toLocaleString('zh-CN',{month:'2-digit',day:'2-digit',hour:'2-digit',minute:'2-digit',hour12:false})
@@ -21,9 +21,9 @@ function left(t){let m=Math.ceil((t-now())/60);return m<=0?'待复查':(m>=1440?
 function demo(){
  let pools={},history={},t=now()
  Object.keys(names).forEach((p,i)=>{
- let v=[89,64,76,38,0,54][i],h=[138,18,72,4,2,96][i]
+ let v=[89,76,38,0,54][i],h=[138,72,4,2,96][i]
  let windows={primary:{remainingPercent:v,resetsAt:t+h*3600}}
- if(i===2)windows.secondary={remainingPercent:91,resetsAt:t+13000}
+ if(i===1)windows.secondary={remainingPercent:91,resetsAt:t+13000}
  pools[p]={windows,status:v?'ready':'insufficient',tasksPerHour:Math.min(120,v/h*10)}
  history[p]=Array.from({length:97},(_,j)=>[t-(96-j)*900,Math.round(v+(99-v)*(1-j/96)**(1+i/5))])
  });return {pools,history}
@@ -31,6 +31,8 @@ function demo(){
 let data,sorted=false
 function draw(){
  if(!data)return
+ const info=data.agy
+ $('agy').textContent=info?.source==='offline'?'Agy · '+stamp(info.observedAt)+' 离线记录'+(info.conversationCount!=null?' '+info.conversationCount+' 个会话':'')+'，未返回订阅额度，暂停派单。':''
  const all=Object.entries(data.pools),color=p=>colors[all.findIndex(([k])=>k===p)%colors.length],dot=p=>'<span style="background:'+color(p)+'"></span>',wins=r=>Object.values(r.windows||{}),reset=r=>Math.min(...wins(r).map(w=>w.resetsAt))
  const first=all.filter(([,r])=>reset(r)>now()&&isFinite(reset(r))&&r.status!=='stale').sort((a,b)=>reset(a[1])-reset(b[1]))[0]
  $('stats').innerHTML=[['可派单额度池',all.filter(([,r])=>r.status==='ready').length+' / '+all.length],['建议任务 / 小时',all.reduce((s,[,r])=>s+r.tasksPerHour,0).toFixed(1)],['最早重置',first?label(first[0]):'—'],['重置倒计时',first?left(reset(first[1])):'—']].map(([k,v])=>'<div><small>'+k+'</small><strong>'+v+'</strong></div>').join('')
@@ -63,7 +65,7 @@ async function load(){
  else data??=demo()
  $('note').textContent=(local?'本机只读 · 每 30 秒刷新 · 最近读取 ':'公开演示 · 所有数值均为模拟数据 · ')+new Date().toLocaleTimeString('zh-CN')
  draw()
- }catch{data=null;for(let id of ['stats','rows','plot','legend'])$(id).replaceChildren();$('note').textContent='无法读取本机采集器，稍后重试。'}
+ }catch{data=null;for(let id of ['stats','rows','plot','legend','agy'])$(id).replaceChildren();$('note').textContent='无法读取本机采集器，稍后重试。'}
  finally{$('refresh').disabled=false}
 }
 $('sort').onclick=()=>{sorted=!sorted;$('sort').textContent=sorted?'恢复默认顺序':'按重置时间 ↑';draw()}

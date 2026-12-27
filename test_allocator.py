@@ -3,6 +3,12 @@ from unittest.mock import patch
 import allocator as a
 
 class Tests(unittest.TestCase):
+    def test_offline(self):
+        usage={'updatedAt':123,'extraRateWindows':[{'title':'Offline · 42 conversations','id':'antigravity-offline-conversations','window':{'usedPercent':0}}]}
+        self.assertEqual(a.agy_offline({'usage':usage})['conversationCount'],42)
+        with self.assertRaises(ValueError):
+            a.normalize(usage,123)
+
     def test_windows(self):
         s=a.normalize({'secondary':dict(usedPercent=90,resetsAt=11000)},1000)
         def read(t):
@@ -21,5 +27,5 @@ class Tests(unittest.TestCase):
                     return a.claim(['codex'],1000)['pool']
             with concurrent.futures.ThreadPoolExecutor(8) as ex:
                 self.assertEqual(list(ex.map(take,range(20))).count('codex'),1)
-            self.assertEqual(a.claim(['spark'],1040)['pool'],None)
+            self.assertEqual(a.claim(['claude'],1040)['pool'],None)
             self.assertEqual(a.claim(['codex'],1040)['pool'],'codex')

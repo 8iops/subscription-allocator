@@ -1,5 +1,5 @@
 """Local pull scheduler. All times are Unix seconds, costs are percentage points."""
-import sqlite3
+import sqlite3, re
 import datetime, json, math, os, pathlib, secrets, subprocess, threading, time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 
@@ -10,11 +10,12 @@ config = json.loads(CONFIG.read_text()) if CONFIG.exists() else {}
 sources = {'claude': ['codexbar','usage','--provider','claude','--source','auto','--json-only'],
            **{p:['codexbar','usage','--provider',p,'--json-only'] for p in ('gemini','antigravity')},
            **config.get('commands', {})}
-if set(sources).intersection({'codex','spark'}):
+if set(sources).intersection({'codex'}):
     raise ValueError('Reserved pool name')
-pools = ['codex','spark',*sources]
+pools = ['codex',*sources]
 lock = threading.Lock()
 samples = {}
+agy_info = {}
 state = ROOT / 'dispatch.json'
 last = json.loads(state.read_text()) if state.exists() else {}
 
@@ -95,30 +96,36 @@ def codex():
             proc.kill()
     raise ValueError
 
+def agy_offline(row):
+    usage=row['usage']
+    info=dict(source='offline',observedAt=epoch(usage['updatedAt']))
+    for extra in usage.get('extraRateWindows',[]):
+        match=re.fullmatch(r'Offline · (\d+) conversations?',extra.get('title',''))
+        if extra.get('id')=='antigravity-offline-conversations' and match:
+            info['conversationCount']=int(match[1])
+    return info
+
 def poll(p):
     while True:
         try:
             if p=='codex':
                 data = codex()
-                for key,w in data.items():
-                    name = key.lower().replace('_','-')
-                    if name=='codex':
-                        target='codex'
-                    elif name in ('spark','codex-spark','gpt-5.3-codex-spark'):
-                        target='spark'
-                    else:
-                        continue
-                    with lock:
-                        record(target,normalize(w,time.time()))
                 with lock:
-                    if not any('spark' in k.lower() for k in data):
-                        samples.pop('spark',None)
+                    record('codex',normalize(data['codex'],time.time()))
             else:
-                data = json.loads(subprocess.check_output(sources[p],timeout=45,stderr=subprocess.DEVNULL,stdin=subprocess.DEVNULL))
+                data = json.loads(subprocess.check_output(sources[p],timeout=100,env={**os.environ,'PATH':str(pathlib.Path.home()/'.gemini/bin')+os.pathsep+os.environ['PATH']},stderr=subprocess.DEVNULL,stdin=subprocess.DEVNULL))
                 if isinstance(data,list):
                     row, = data
                     if row.get('error') or row['provider']!=p:
                         raise ValueError
+                    if p=='antigravity':
+                        with lock:
+                            agy_info.clear()
+                            if row.get('source')=='offline':
+                                samples.pop(p,None)
+                                agy_info.update(agy_offline(row))
+                                raise ValueError
+                            agy_info['source']=row.get('source')
                     data=row['usage']
                 with lock:
                     record(p,normalize(data,data['updatedAt']))
@@ -142,7 +149,7 @@ def dashboard():
         for p,m,v in db.execute("SELECT pool,minute,remaining FROM points WHERE minute>=? ORDER BY minute",(int(time.time()//60)-1440,)):
             history.setdefault(p,[]).append([m*60,v])
     db.close()
-    return dict(pools=view(time.time()),history=history)
+    return dict(pools=view(time.time()),history=history,agy=agy_info.copy())
 
 class Handler(BaseHTTPRequestHandler):
     def reply(self,code,data):
